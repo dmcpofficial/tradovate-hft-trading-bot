@@ -1,0 +1,594 @@
+﻿// This  Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+
+//@version=6
+strategy(title="EsScalper3", shorttitle="EsScalper3", overlay=true, calc_on_every_tick = false, calc_on_order_fills=true, process_orders_on_close = true, pyramiding = 0 )
+import TradingView/ta/12 as v6ta
+// CVD settimgs
+// 2. PLACE THIS PART IN THE INPUTS SECTION OF YOUR EXISTING SCRIPT
+anchorInput = input.timeframe("1D", "Anchor period", group="CVD Settings")
+dataAggregationTooltip = "Defines how lower timeframe data is aggregated for the delta calculation. \"1 tick\" computes the delta on tick data and is available only on expert plans."
+dataAggregationInput = input.string("Time", "Data aggregation", options = ["Time", "1 tick"], tooltip = dataAggregationTooltip, group="CVD Settings")
+useTicks = dataAggregationInput == "1 tick"
+lowerTimeframeTooltip = "The indicator scans lower timeframe data to approximate up and down volume used in the delta calculation. By default, the timeframe is chosen automatically. These inputs override this with a custom timeframe."
+     + " \n\nHigher timeframes provide more historical data, but the data will be less precise."
+
+useCustomTimeframeInput = input.bool(false, "Use custom timeframe", tooltip = lowerTimeframeTooltip, active = not useTicks, group="CVD Settings")
+lowerTimeframeInput = input.timeframe("1", "Timeframe", active = useCustomTimeframeInput and not useTicks, group="CVD Settings")
+
+//CVD settings end
+//────────────────────────────────────────────
+// VWAP Settings
+//────────────────────────────────────────────
+hideonDWM = input.bool(false, title="Hide VWAP on 1D or Above", group="VWAP Settings")
+var anchor = input.string("Session", "Anchor Period",
+ options=["Session","Week","Month","Quarter","Year","Decade","Century","Earnings","Dividends","Splits"],
+ group="VWAP Settings")
+src    = input(hlc3, "Source", group="VWAP Settings")
+offset = input.int(0, "Offset", group="VWAP Settings", minval=0)
+
+BANDS_GROUP = "Bands Settings"
+calcModeInput = input.string("Standard Deviation", "Bands Calculation Mode",
+ options=["Standard Deviation","Percentage"], group=BANDS_GROUP)
+
+showBand_1 = input.bool(true, "", group=BANDS_GROUP, inline="b1")
+bandMult_1 = input.float(0.5, "Bands Multiplier #1", group=BANDS_GROUP, inline="b1", step=0.5)
+
+showBand_2 = input.bool(true, "", group=BANDS_GROUP, inline="b2")
+bandMult_2 = input.float(1.0, "Bands Multiplier #2", group=BANDS_GROUP, inline="b2", step=0.5)
+
+showBand_3 = input.bool(true, "", group=BANDS_GROUP, inline="b3")
+bandMult_3 = input.float(1.5, "Bands Multiplier #3", group=BANDS_GROUP, inline="b3", step=0.5)
+
+showBand_4 = input.bool(true, "", group=BANDS_GROUP, inline="b4")
+bandMult_4 = input.float(2.0, "Bands Multiplier #4", group=BANDS_GROUP, inline="b4", step=0.5)
+
+showBand_5 = input.bool(true, "", group=BANDS_GROUP, inline="b5")
+bandMult_5 = input.float(3.0, "Bands Multiplier #5", group=BANDS_GROUP, inline="b5", step=0.5)
+
+// add more bands
+showBand_6 = input.bool(true, "", group=BANDS_GROUP, inline="b6")
+bandMult_6 = input.float(3.5, "Bands Multiplier #6", group=BANDS_GROUP, inline="b6", step=0.5)
+
+showBand_7 = input.bool(true, "", group=BANDS_GROUP, inline="b7")
+bandMult_7 = input.float(4.0, "Bands Multiplier #7", group=BANDS_GROUP, inline="b7", step=0.5)
+
+showBand_8 = input.bool(true, "", group=BANDS_GROUP, inline="b8")
+bandMult_8 = input.float(4.5, "Bands Multiplier #8", group=BANDS_GROUP, inline="b8", step=0.5)
+
+showBand_9 = input.bool(true, "", group=BANDS_GROUP, inline="b9")
+bandMult_9 = input.float(5.0, "Bands Multiplier #9", group=BANDS_GROUP, inline="b9", step=0.5)
+
+showBand_10 = input.bool(true, "", group=BANDS_GROUP, inline="b10")
+bandMult_10 = input.float(5.5, "Bands Multiplier #10", group=BANDS_GROUP, inline="b10", step=0.5)
+
+// end add more bands
+
+//────────────────────────────────────────────
+// Volume Check
+//────────────────────────────────────────────
+cumVolume = ta.cum(volume)
+if barstate.islast and cumVolume == 0
+    runtime.error("No volume is provided by the data vendor.")
+//────────────────────────────────────────────
+// Anchors (Earnings / Dividends / Splits / Time)
+//────────────────────────────────────────────
+new_earnings  = request.earnings(syminfo.tickerid, earnings.actual)
+new_dividends = request.dividends(syminfo.tickerid, dividends.gross)
+new_split     = request.splits(syminfo.tickerid, splits.denominator)
+
+bool isNewPeriod = switch anchor
+    "Earnings"  => not na(new_earnings)
+    "Dividends" => not na(new_dividends)
+    "Splits"    => not na(new_split)
+    "Session"   => session.isfirstbar
+    "Week"      => timeframe.change("W")
+    "Month"     => timeframe.change("M")
+    "Quarter"   => timeframe.change("3M")
+    "Year"      => timeframe.change("12M")
+    "Decade"    => timeframe.change("12M") and year % 10 == 0
+    "Century"   => timeframe.change("12M") and year % 100 == 0
+    => false
+bool isEsdAnchor = anchor == "Earnings" or anchor == "Dividends" or anchor == "Splits"
+if na(src[1]) and not isEsdAnchor
+    isNewPeriod := true
+//────────────────────────────────────────────
+// VWAP & Bands Calculation
+//────────────────────────────────────────────
+float vwapValue       = na
+float upperBandValue1 = na
+float lowerBandValue1 = na
+float upperBandValue2 = na
+float lowerBandValue2 = na
+float upperBandValue3 = na
+float lowerBandValue3 = na
+float upperBandValue4 = na
+float lowerBandValue4 = na
+float upperBandValue5 = na
+float lowerBandValue5 = na
+// add more
+float upperBandValue6 = na
+float lowerBandValue6 = na
+float upperBandValue7 = na
+float lowerBandValue7 = na
+float upperBandValue8 = na
+float lowerBandValue8 = na
+float upperBandValue9 = na
+float lowerBandValue9 = na
+float upperBandValue10 = na
+float lowerBandValue10 = na
+// end more
+
+// Custom Cumulative Math Engine (Tick-Safe Implementation)
+float sumVol = na
+float sumSrcVol = na
+float sumSrc2Vol = na
+
+sumVol := isNewPeriod ? volume : nz(sumVol[1]) + volume
+sumSrcVol := isNewPeriod ? src * volume : nz(sumSrcVol[1]) + src * volume
+sumSrc2Vol := isNewPeriod ? (src * src * volume) : nz(sumSrc2Vol[1]) + (src * src * volume)
+
+if not (hideonDWM and timeframe.isdwm)
+    vwapValue := sumSrcVol / sumVol
+    
+    float expectedX2 = sumSrc2Vol / sumVol
+    float expectedX = vwapValue
+    float variance = expectedX2 - (expectedX * expectedX)
+    float stdevAbs = math.sqrt(math.max(0, variance))
+    
+    float bandBasis = calcModeInput == "Standard Deviation" ? stdevAbs : vwapValue * 0.01
+
+    upperBandValue1 := vwapValue + bandBasis * bandMult_1
+    lowerBandValue1 := vwapValue - bandBasis * bandMult_1
+
+    upperBandValue2 := vwapValue + bandBasis * bandMult_2
+    lowerBandValue2 := vwapValue - bandBasis * bandMult_2
+
+    upperBandValue3 := vwapValue + bandBasis * bandMult_3
+    lowerBandValue3 := vwapValue - bandBasis * bandMult_3
+
+    upperBandValue4 := vwapValue + bandBasis * bandMult_4
+    lowerBandValue4 := vwapValue - bandBasis * bandMult_4
+
+    upperBandValue5 := vwapValue + bandBasis * bandMult_5
+    lowerBandValue5 := vwapValue - bandBasis * bandMult_5
+//add more
+
+    upperBandValue6 := vwapValue + bandBasis * bandMult_6
+    lowerBandValue6 := vwapValue - bandBasis * bandMult_6
+
+    upperBandValue7 := vwapValue + bandBasis * bandMult_7
+    lowerBandValue7 := vwapValue - bandBasis * bandMult_7
+
+    upperBandValue8 := vwapValue + bandBasis * bandMult_8
+    lowerBandValue8 := vwapValue - bandBasis * bandMult_8
+
+    upperBandValue9 := vwapValue + bandBasis * bandMult_9
+    lowerBandValue9 := vwapValue - bandBasis * bandMult_9
+
+    upperBandValue10 := vwapValue + bandBasis * bandMult_10
+    lowerBandValue10 := vwapValue - bandBasis * bandMult_10
+// end add more
+
+plot(vwapValue, title = "VWAP", color = #2962FF, offset = offset)
+
+upperBand_1 = plot(upperBandValue1, title="Upper Band #1", color = color.green, offset = offset, display = showBand_1 ? display.all : display.none, editable = showBand_1)
+lowerBand_1 = plot(lowerBandValue1, title="Lower Band #1", color = color.green, offset = offset, display = showBand_1 ? display.all : display.none, editable = showBand_1)
+fill(upperBand_1, lowerBand_1,      title="Bands Fill #1", color = color.new(color.green, 95),   display = showBand_1 ? display.all : display.none, editable = showBand_1)
+
+upperBand_2 = plot(upperBandValue2, title="Upper Band #2", color = color.green, offset = offset, display = showBand_2 ? display.all : display.none, editable = showBand_2)
+lowerBand_2 = plot(lowerBandValue2, title="Lower Band #2", color = color.green, offset = offset, display = showBand_2 ? display.all : display.none, editable = showBand_2)
+fill(upperBand_2, lowerBand_2,      title="Bands Fill #2", color = color.new(color.green, 95),   display = showBand_2 ? display.all : display.none, editable = showBand_2)
+
+upperBand_3 = plot(upperBandValue3, title="Upper Band #3", color = color.green, offset = offset, display = showBand_3 ? display.all : display.none, editable = showBand_3)
+lowerBand_3 = plot(lowerBandValue3, title="Lower Band #3", color = color.green, offset = offset, display = showBand_3 ? display.all : display.none, editable = showBand_3)
+fill(upperBand_3, lowerBand_3,      title="Bands Fill #3", color = color.new(color.green, 95),   display = showBand_3 ? display.all : display.none, editable = showBand_3)
+
+upperBand_4 = plot(upperBandValue4, title="Upper Band #4", color = color.green, offset = offset, display = showBand_4 ? display.all : display.none, editable = showBand_4)
+lowerBand_4 = plot(lowerBandValue4, title="Lower Band #4", color = color.green, offset = offset, display = showBand_4 ? display.all : display.none, editable = showBand_4)
+fill(upperBand_4, lowerBand_4,      title="Bands Fill #4", color = color.new(color.green, 95),   display = showBand_4 ? display.all : display.none, editable = showBand_4)
+
+upperBand_5 = plot(upperBandValue5, title="Upper Band #5", color = color.green, offset = offset, display = showBand_5 ? display.all : display.none, editable = showBand_5)
+lowerBand_5 = plot(lowerBandValue5, title="Lower Band #5", color = color.green, offset = offset, display = showBand_5 ? display.all : display.none, editable = showBand_5)
+fill(upperBand_5, lowerBand_5,      title="Bands Fill #5", color = color.new(color.green, 95),   display = showBand_5 ? display.all : display.none, editable = showBand_5)
+
+//add more bands
+
+upperBand_6 = plot(upperBandValue6, title="Upper Band #6", color = color.lime, offset = offset, display = showBand_6 ? display.all : display.none, editable = showBand_6)
+lowerBand_6 = plot(lowerBandValue6, title="Lower Band #6", color = color.lime, offset = offset, display = showBand_6 ? display.all : display.none, editable = showBand_6)
+fill(upperBand_6, lowerBand_6,      title="Bands Fill #6", color = color.new(color.lime, 95),   display = showBand_6 ? display.all : display.none, editable = showBand_6)
+
+upperBand_7 = plot(upperBandValue7, title="Upper Band #7", color = color.green, offset = offset, display = showBand_7 ? display.all : display.none, editable = showBand_7)
+lowerBand_7 = plot(lowerBandValue7, title="Lower Band #7", color = color.green, offset = offset, display = showBand_7 ? display.all : display.none, editable = showBand_7)
+fill(upperBand_7, lowerBand_7,      title="Bands Fill #7", color = color.new(color.green, 95),   display = showBand_7 ? display.all : display.none, editable = showBand_7)
+
+upperBand_8 = plot(upperBandValue8, title="Upper Band #8", color = color.green, offset = offset, display = showBand_8 ? display.all : display.none, editable = showBand_8)
+lowerBand_8 = plot(lowerBandValue8, title="Lower Band #8", color = color.green, offset = offset, display = showBand_8 ? display.all : display.none, editable = showBand_8)
+fill(upperBand_8, lowerBand_8,      title="Bands Fill #8", color = color.new(color.green, 95),   display = showBand_8 ? display.all : display.none, editable = showBand_8)
+
+upperBand_9 = plot(upperBandValue9, title="Upper Band #9", color = color.green, offset = offset, display = showBand_9 ? display.all : display.none, editable = showBand_9)
+lowerBand_9 = plot(lowerBandValue9, title="Lower Band #9", color = color.green, offset = offset, display = showBand_9 ? display.all : display.none, editable = showBand_9)
+fill(upperBand_9, lowerBand_9,      title="Bands Fill #9", color = color.new(color.green, 95),   display = showBand_9 ? display.all : display.none, editable = showBand_9)
+
+upperBand_10 = plot(upperBandValue10, title="Upper Band #10", color = color.green, offset = offset, display = showBand_10 ? display.all : display.none, editable = showBand_10)
+lowerBand_10 = plot(lowerBandValue10, title="Lower Band #10", color = color.green, offset = offset, display = showBand_10 ? display.all : display.none, editable = showBand_10)
+fill(upperBand_10, lowerBand_10,      title="Bands Fill #10", color = color.new(color.green, 95),   display = showBand_10 ? display.all : display.none, editable = showBand_10)
+
+
+// end add bands
+//────────────────────────────────────────────
+// Trading Session / Time
+//────────────────────────────────────────────
+timezoneoffset = input.string("UTC+5", "Time Zone Offset",
+ options=["UTC-10","UTC-9","UTC-8","UTC-7","UTC-6","UTC-5","UTC-4","UTC-3:45","UTC-3","UTC-2:30","UTC-2","UTC-1","UTC","UTC+1","UTC+2","UTC+3","UTC+3:45","UTC+4","UTC+4:30","UTC+5","UTC+5:30","UTC+5:45","UTC+6","UTC+6:30","UTC+7","UTC+8","UTC+8:45","UTC+9","UTC+9:30","UTC+10","UTC+10:30","UTC+11","UTC+12","UTC+12:45","UTC+13","UTC+13:45"],
+ group="Strategy Settings")
+
+use_trd_sess  = input.bool(true, " ", group="Strategy Settings", inline="ts")
+tradeing_sess = input.session("0900-1500", "Trading Session", group="Strategy Settings", inline="ts")
+eod_close     = input.bool(true, "Close on EOD", group="Strategy Settings")
+
+insession(sess) =>
+    not na(time("", sess, timezoneoffset))
+
+in_trading_sess = not use_trd_sess or insession(tradeing_sess)
+
+// Strategy Settings
+hl_lookback = input.int(3, "H/L Lookback", group = "Strategy Settings")
+trail_ticks = input.int(5, "Trailing Ticks", group = "Strategy Settings") 
+
+//──────────My first filters──────────────────────────────────
+// ROC + Volume Filters
+//────────────────────────────────────────────
+rocLength = input.int(10, "ROC Length", group="Strategy Settings")
+closeROC  = ta.roc(close, rocLength)
+
+buyVol  = close > close[1] ? volume : 0
+sellVol = close < close[1] ? volume : 0
+
+buyVolIncreasing  = buyVol > buyVol[1]
+sellVolIncreasing = sellVol > sellVol[1]
+buyVolDecreasing = buyVol < buyVol[1]
+sellVolDecreasing = sellVol < sellVol[1]
+marketBullish = buyVol > sellVol
+marketBearish = sellVol > buyVol
+
+isRocIncreasing = closeROC > closeROC[1]
+isRocDecreasing = closeROC < closeROC[1]
+
+// Calculate VWAP
+//vwapValue = ta.vwap(hlc3)
+
+// Conditions
+vwapIncreasing = vwapValue > vwapValue[1]
+vwapDecreasing = vwapValue < vwapValue[1]
+
+
+//-------
+// Define moving averages
+fastMA = ta.sma(close, 9)
+slowMA = ta.sma(close, 21)
+mediumMA = ta.sma(close, 21)
+xMA = ta.sma(close, 5)
+
+// Trend Filter (Filter #1)
+trendUp   = fastMA > slowMA and slowMA > slowMA[1] and xMA > xMA[1]
+trendDown = fastMA < slowMA and slowMA < slowMA[1] and xMA < xMA[1]
+
+
+// Plot the moving averages
+plot(fastMA, color=color.blue, title="Fast MA")
+plot(slowMA, color=color.yellow, title="Slow MA")
+plot(mediumMA, color=color.rgb(255, 59, 59), title="Slow MA Offset", offset=12)
+plot(xMA, color=color.white, title="x MA")
+
+mediumMAincreasing = mediumMA > mediumMA[1]
+mediumMAdecreasing = mediumMA < mediumMA[1]
+
+//Moving Average Condition
+EmaUp = ta.crossover(fastMA, slowMA)
+EmaDown = ta.crossunder(fastMA, slowMA)
+fastMaIncreasing = fastMA > fastMA[1]
+fastMADecreasing = fastMA < fastMA[1]
+slowMAIncreasing = slowMA > slowMA[1]
+slowMADecreasing = slowMA < slowMA[1]
+slowMANotIncreasing = slowMA <= slowMA[1]
+slowMANotDecreasing = slowMA >= slowMA[1]
+meduimMANotDecreasing = mediumMA >= mediumMA[1]
+xMaIncreasing = xMA > xMA[1]
+xMADecreasing = xMA < xMA[1]
+// average above and below fast is white slow is yellow
+fastabvslow = xMA > slowMA
+fastbelslow = fastMA < xMA
+//fetch qqq old
+// fetch qqq data
+// 1. Fetch QQQ Close and Volume Data
+//float qqqClose  = request.security("NASDAQ:QQQ", timeframe.period, close)
+//float qqqOpen   = request.security("NASDAQ:QQQ", timeframe.period, open)
+//float qqqVolume = request.security("NASDAQ:QQQ", timeframe.period, volume)
+
+// 2. Calculate QQQ Buy Volume (Volume on Green Bars)
+//float qqqBuyVolume = (qqqClose > qqqOpen) ? qqqVolume : 0.0
+
+// 3. Define the Increasing Volume Condition (Current bar > Previous bar)
+//qqqBuyVolIncreasing = qqqBuyVolume > qqqBuyVolume[1]
+
+// end fetch qqq data
+// end old fetch qqq
+// new fetch qqq code
+// 1. Fetch QQQ data safely using modern Pine Script v5 standards
+float qqqClose  = request.security("NASDAQ:QQQ", timeframe.period, close, barmerge.gaps_off, barmerge.lookahead_off)
+float qqqOpen   = request.security("NASDAQ:QQQ", timeframe.period, open, barmerge.gaps_off, barmerge.lookahead_off)
+float qqqVolume = request.security("NASDAQ:QQQ", timeframe.period, volume, barmerge.gaps_off, barmerge.lookahead_off)
+
+// 2. Identify if the current QQQ bar is green
+bool isQqqGreen = qqqClose > qqqOpen
+bool isQqqRed = qqqClose < qqqOpen
+// 3. Keep track of the volume of the most recent green bar
+float currentGreenVolume = isQqqGreen ? qqqVolume : na
+
+// ta.valuewhen finds the volume of the last green bar (0 = current/most recent, 1 = the one before it)
+float lastGreenVol = ta.valuewhen(isQqqGreen, qqqVolume, 0)
+float prevGreenVol = ta.valuewhen(isQqqGreen, qqqVolume, 1)
+float lastRedVol = ta.valuewhen(isQqqRed, qqqVolume, 0)
+float prevRedVol = ta.valuewhen(isQqqRed, qqqVolume, 1)
+
+
+// 4. Condition triggers ONLY on a green bar if its volume exceeds the previous green bar's volume
+bool qqqBuyVolIncreasing = isQqqGreen and (lastGreenVol > prevGreenVol)
+bool qqqSellVolIncreasing = isQqqRed and (lastRedVol > prevRedVol)
+
+
+// 1. Fetch MU data safely using modern Pine Script v5 standards
+float muClose  = request.security("NASDAQ:MU", timeframe.period, close, barmerge.gaps_off, barmerge.lookahead_off)
+float muOpen   = request.security("NASDAQ:MU", timeframe.period, open, barmerge.gaps_off, barmerge.lookahead_off)
+float muVolume = request.security("NASDAQ:MU", timeframe.period, volume, barmerge.gaps_off, barmerge.lookahead_off)
+
+// 2. Identify if the current MU bar is green
+bool ismuGreen = muClose > muOpen
+bool ismuRed = muClose < muOpen
+// 3. Keep track of the volume of the most recent green bar
+float currentGreenmuVolume = ismuGreen ? muVolume : na
+
+// ta.valuewhen finds the volume of the last green bar (0 = current/most recent, 1 = the one before it)
+float lastGreenmuVol = ta.valuewhen(ismuGreen, muVolume, 0)
+float prevGreenmuVol = ta.valuewhen(ismuGreen, muVolume, 1)
+float lastRedmuVol = ta.valuewhen(ismuRed, muVolume, 0)
+float prevRedmuVol = ta.valuewhen(ismuRed, muVolume, 1)
+
+
+// 4. Condition triggers ONLY on a green bar if its volume exceeds the previous green bar's volume
+bool muBuyVolIncreasing = ismuGreen and (lastGreenVol > prevGreenVol)
+bool muSellVolIncreasing = ismuRed and (lastRedVol > prevRedVol)
+
+//SPY
+// 1. Fetch QQQ data safely using modern Pine Script v5 standards
+float spyClose  = request.security("AMEX:SPY", timeframe.period, close, barmerge.gaps_off, barmerge.lookahead_off)
+float spyOpen   = request.security("AMEX:SPY", timeframe.period, open, barmerge.gaps_off, barmerge.lookahead_off)
+float spyVolume = request.security("AMEX:SPY", timeframe.period, volume, barmerge.gaps_off, barmerge.lookahead_off)
+
+// 2. Identify if the current SPY bar is green
+bool isSpyGreen = spyClose > spyOpen
+bool isSpyRed = spyClose < spyOpen
+// 3. Keep track of the volume of the most recent green bar
+float currentGreenSpyVolume = isSpyGreen ? spyVolume : na
+
+// ta.valuewhen finds the volume of the last green bar (0 = current/most recent, 1 = the one before it)
+float lastGreenSpyVol = ta.valuewhen(isSpyGreen, spyVolume, 0)
+float prevGreenSpyVol = ta.valuewhen(isSpyGreen, spyVolume, 1)
+float lastRedSpyVol = ta.valuewhen(isSpyRed, spyVolume, 0)
+float prevRedSpyVol = ta.valuewhen(isSpyRed, spyVolume, 1)
+
+
+// 4. Condition triggers ONLY on a green bar if its volume exceeds the previous green bar's volume
+bool spyBuyVolIncreasing = isSpyGreen and (lastGreenSpyVol > prevGreenSpyVol)
+bool spySellVolIncreasing = isSpyRed and (lastRedSpyVol > prevRedSpyVol)
+
+//end new fetch qqq code
+
+// new smh code
+
+
+// 1. Fetch SMH data safely in a single, optimized v5 tuple request
+[smhOpen, smhClose, smhVolume] = request.security("NASDAQ:SMH", timeframe.period, [open, close, volume], barmerge.gaps_off, barmerge.lookahead_off)
+
+// 2. Identify if the current SMH bar is green or red
+bool isSmhGreen = smhClose > smhOpen
+bool isSmhRed   = smhClose < smhOpen
+
+// 3. Keep track of the volume histories using ta.valuewhen
+// (0 gets the current/most recent volume, 1 gets the one prior to it)
+float lastGreenSmhVol = ta.valuewhen(isSmhGreen, smhVolume, 0)
+float prevGreenSmhVol = ta.valuewhen(isSmhGreen, smhVolume, 1)
+
+float lastRedSmhVol   = ta.valuewhen(isSmhRed, smhVolume, 0)
+float prevRedSmhVol   = ta.valuewhen(isSmhRed, smhVolume, 1)
+
+// 4. Condition triggers ONLY on the current bar color if volume is expanding
+bool smhBuyVolIncreasing  = isSmhGreen and (lastGreenVol > prevGreenVol)
+bool smhSellVolIncreasing = isSmhRed and (lastRedVol > prevRedVol)
+
+// Example plot to ensure compilation works flawlessly
+//plot(smhVolume, color = isSmhGreen ? color.green : color.red)
+
+// end smh code 
+//CVD executuin code
+// 3. PLACE THIS PART IN THE EXECUTION / LOGIC SECTION OF YOUR EXISTING SCRIPT
+var lowerTimeframe = switch
+    useTicks                => "1T"
+    useCustomTimeframeInput => lowerTimeframeInput
+    timeframe.isseconds     => "1S"
+    timeframe.isintraday    => "1"
+    timeframe.isdaily       => "5"
+    => "60"
+
+// Request the Volume Delta data
+[openVolume, maxVolume, minVolume, lastVolume] = v6ta.requestVolumeDelta(lowerTimeframe, anchorInput)
+
+// --- BOOTSTRAP FOR YOUR STRATEGY / CONDITIONS ---
+// lastVolume holds the close/current absolute value of the CVD line
+cvdUp = ta.rising(lastVolume, 1)  // True if CVD increased from the previous bar
+cvdDn = ta.falling(lastVolume, 1) // True if CVD decreased from the previous bar
+
+// Optional: Plotting visual data (Comment out if you don't want it overlaid on your main chart)
+col = lastVolume >= openVolume ? color.teal : color.red
+plotcandle(openVolume, maxVolume, minVolume, lastVolume, "CVD", color = col, bordercolor = col, wickcolor = col, display=display.none) // Hidden by default to not mess up overlay charts
+
+// Error handling safeguards
+var cumVol = 0.
+cumVol += nz(volume)
+deltaIsNa = na(openVolume) and na(maxVolume) and na(minVolume) and na(lastVolume)
+
+if barstate.islast
+    if cumVol == 0
+        runtime.error("The data vendor doesn't provide volume data for this symbol.")
+    if str.endswith(lowerTimeframe, "T") and deltaIsNa
+        runtime.error("Not enough tick depth for the current anchor period. The available tick depth ends before reaching the start of the anchor period.")
+
+
+//CVD code end 
+
+//My expermintal filters to attempt to increase win rate
+// volume Filter
+volFilter = volume > ta.sma(volume, 20) * 1.2 // 20% above average volume
+// Volatility must be expanding relative to the last 20 bars
+atrFilter = ta.atr(14) > ta.sma(ta.atr(14), 20)
+
+// Prevent trading if a trade closed less than 1 bars ago
+barsSinceClose = ta.barssince(strategy.position_size[1] != 0 and strategy.position_size == 0)
+cooldownFilter = nz(barsSinceClose, 10) > 1
+
+//Body to wick ratio
+candleRange = high - low
+candleBody  = math.abs(close - open)
+strongClose = candleBody > (candleRange * 0.50)
+// Filter out extreme volume spikes which result in instant reversals (exhaustion)
+not_exhaustion = volume < (ta.sma(volume, 20) * 2.0)
+
+// Structure Filter
+pivotHigh = high[2] < high[1] and high[0] < high[1]
+pivotLow = low[2] > low[1] and low[0] > low[1]
+bullishStructure = high > high[1] and pivotHigh[1]
+bearishStructure = low < low[1] and pivotLow[1]
+
+// Start new code
+// Stronger Structure Filter (Filter #3)
+structureLookback = 3  // You can adjust this later
+
+structureHigh = ta.highest(high, structureLookback)[1]
+structureLow  = ta.lowest(low, structureLookback)[1]
+//bullishStructure = close > structureHigh
+//bearishStructure = close < structureLow
+
+
+// Breakout levels
+highest = ta.highest(high, hl_lookback)[1]
+lowest  = ta.lowest(low, hl_lookback)[1]
+
+//────────────────────────────────────────────
+// Directional Band Break Functions
+//────────────────────────────────────────────
+
+band_break_up(band) =>
+    close > band and open <= band
+
+band_break_down(band) =>
+    close < band and open >= band
+
+// Band touch
+band_touch(band)=>
+    high >= band and low <= band
+
+band_touch = band_touch(upperBandValue1) or band_touch(upperBandValue2) or band_touch(upperBandValue3) or band_touch(upperBandValue4) or band_touch(upperBandValue5) or band_touch(upperBandValue6) or band_touch(upperBandValue7) or band_touch(upperBandValue8) or band_touch(upperBandValue9) or band_touch(upperBandValue10) or band_touch(lowerBandValue1) or band_touch(lowerBandValue2) or band_touch(lowerBandValue3) or band_touch(lowerBandValue4) or band_touch(lowerBandValue5) or band_touch(lowerBandValue6) or band_touch(lowerBandValue7) or band_touch(lowerBandValue8) or band_touch(lowerBandValue9) or band_touch(lowerBandValue10)
+band_break_up = band_break_up(upperBandValue1) or band_break_up(upperBandValue2) or band_break_up(upperBandValue3) or band_break_up(upperBandValue4) or band_break_up(upperBandValue5) or band_break_up(lowerBandValue1) or band_break_up(lowerBandValue2) or band_break_up(lowerBandValue3) or band_break_up(lowerBandValue4) or band_break_up(lowerBandValue5)
+band_break_down = band_break_down(upperBandValue1) or band_break_down(upperBandValue2) or band_break_down(upperBandValue3) or band_break_down(upperBandValue4) or band_break_down(upperBandValue5) or band_break_down(lowerBandValue1) or band_break_down(lowerBandValue2) or band_break_down(lowerBandValue3) or band_break_down(lowerBandValue4) or band_break_down(lowerBandValue5)
+//────────────────────────────────────────────
+// MERGED ENTRY SIGNALS (Option B)
+//more bands added
+//────────────────────────────────────────────
+//longSignal = ( band_touch(upperBandValue1) or band_touch(upperBandValue2) or band_touch(upperBandValue3) or band_touch(upperBandValue4) or band_touch(upperBandValue5) or band_touch(upperBandValue6) or band_touch(upperBandValue7) or band_touch(upperBandValue8) or band_touch(upperBandValue9) or band_touch(lowerBandValue1) or band_touch(lowerBandValue2) or band_touch(lowerBandValue3) or band_touch(lowerBandValue4) or band_touch(lowerBandValue5) or band_touch(lowerBandValue6) or band_touch(lowerBandValue7) or band_touch(lowerBandValue8) or band_touch(lowerBandValue9) or band_touch(lowerBandValue10)  or band_break_up(upperBandValue1) or band_break_up(upperBandValue2) or band_break_up(upperBandValue3) or band_break_up(upperBandValue4) or band_break_up(upperBandValue5) or band_break_up(upperBandValue6) or band_break_up(upperBandValue7) or band_break_up(upperBandValue8) or band_break_up(upperBandValue9) or band_break_up(lowerBandValue1) or band_break_up(lowerBandValue2) or band_break_up(lowerBandValue3) or band_break_up(lowerBandValue4) or band_break_up(lowerBandValue5) or band_break_up(lowerBandValue6) or band_break_up(lowerBandValue7) or band_break_up(lowerBandValue8) or band_break_up(lowerBandValue9) or band_break_up(lowerBandValue10) ) and close[1] <= highest and close > highest and not_exhaustion and strongClose and isRocIncreasing
+
+//shortSignal = ( band_touch(lowerBandValue1) or band_touch(lowerBandValue2) or band_touch(lowerBandValue3) or band_touch(lowerBandValue4) or band_touch(lowerBandValue5) or band_touch(lowerBandValue6) or band_touch(lowerBandValue7) or band_touch(lowerBandValue8) or band_touch(lowerBandValue9) or band_touch(upperBandValue1) or band_touch(upperBandValue2) or band_touch(upperBandValue3) or band_touch(upperBandValue4) or band_touch(upperBandValue5) or band_touch(upperBandValue6) or band_touch(upperBandValue7) or band_touch(upperBandValue8) or band_touch(upperBandValue9) or band_touch(upperBandValue10) or band_break_down(lowerBandValue1) or band_break_down(lowerBandValue2) or band_break_down(lowerBandValue3) or band_break_down(lowerBandValue4) or band_break_down(lowerBandValue5) or band_break_down(lowerBandValue6) or band_break_down(lowerBandValue7) or band_break_down(lowerBandValue8) or band_break_down(lowerBandValue9) or band_break_down(upperBandValue1) or band_break_down(upperBandValue2) or band_break_down(upperBandValue3) or band_break_down(upperBandValue4) or band_break_down(upperBandValue5) or band_break_down(upperBandValue6) or band_break_down(upperBandValue7) or band_break_down(upperBandValue8) or band_break_down(upperBandValue9) or band_break_down(upperBandValue10) ) and close[1] >= lowest and close < lowest and not_exhaustion and strongClose
+
+longSignal  = close[1] <= highest and close > highest and band_break_up and marketBullish
+shortSignal = close[1] >= lowest and close < lowest and band_break_down and not_exhaustion and marketBearish
+//────────────────────────────────────────────
+// One Trade at a Time
+//────────────────────────────────────────────
+can_trade = strategy.position_size == 0
+//────────────────────────────────────────────
+// Profit Protection Variables
+//────────────────────────────────────────────
+// --> DEVELOPER NOTE: Removed manual tracking variables `buy_profit_protection` and `sell_profit_protection`
+profit_protection = input.bool(true, "Profit Protection", group = "Strategy Settings", inline = "pp") 
+profit_protection_trigger = input.int(2, "Trigger Ticks", group = "Strategy Settings", inline = "")
+profit_ticks = input.int(1, "Offset Ticks", group = "Strategy Settings", inline = "")
+
+//────────────────────────────────────────────
+// Stop Loss Settings Added
+//────────────────────────────────────────────
+// --> DEVELOPER NOTE: Injected the Stop Loss inputs he requested, mirroring the structure of the first script.
+SL_GROUP = "Stop Loss Settings"
+enableSL       = input.bool(true, "Enable Stop Loss", group = SL_GROUP)
+slTicksLong    = input.int(10, "Stop Loss Ticks — Long", minval = 1, group = SL_GROUP)
+slTicksShort   = input.int(10, "Stop Loss Ticks — Short", minval = 1, group = SL_GROUP)
+slColor        = input.color(color.red, "Stop Loss Line Color", group = SL_GROUP)
+var float longStopPrice  = na
+var float shortStopPrice = na
+float tickSize = syminfo.mintick
+//────────────────────────────────────────────
+// Immediate Protective Exit Lifecycle
+//────────────────────────────────────────────
+// Keep the original trailing/profit-protection selection unchanged.
+int tPoints = profit_protection ? profit_protection_trigger : 0
+int tOffset = profit_protection ? profit_ticks : trail_ticks
+
+// `calc_on_order_fills` causes an extra execution after fills. These persistent
+// guards prevent a stale signal from submitting another entry during that cycle.
+varip int lastEntryOrderBar   = na
+varip int lastExitFillBar     = na
+varip int observedClosedCount = 0
+
+if strategy.closedtrades > observedClosedCount
+    lastExitFillBar     := bar_index
+    observedClosedCount := strategy.closedtrades
+
+bool entryAlreadySubmittedThisBar = not na(lastEntryOrderBar) and lastEntryOrderBar == bar_index
+bool exitFilledThisBar             = not na(lastExitFillBar) and lastExitFillBar == bar_index
+bool canSubmitEntry                = can_trade and not entryAlreadySubmittedThisBar and not exitFilledThisBar
+
+// Submit the matching protective exit in the SAME calculation as the entry.
+// The `loss` argument is measured in ticks from the actual entry fill, so the
+// initial stop no longer depends on a later `strategy.position_size` update.
+if longSignal and canSubmitEntry and in_trading_sess
+    strategy.entry("Long", strategy.long)
+    lastEntryOrderBar := bar_index
+else if shortSignal and canSubmitEntry and in_trading_sess
+    strategy.entry("Short", strategy.short)
+    lastEntryOrderBar := bar_index
+
+// These calls run immediately after entry creation and on every later
+// calculation. Calls whose
+// `from_entry` ID has no matching trade do nothing; the matching call maintains
+// full-position protection and the existing native trailing behavior.
+strategy.exit(id = "Exit Long", from_entry = "Long", loss = enableSL ? slTicksLong : na, trail_points = tPoints, trail_offset = tOffset)
+strategy.exit(id = "Exit Short", from_entry = "Short", loss = enableSL ? slTicksShort : na, trail_points = tPoints, trail_offset = tOffset)
+
+// Synchronize the visual stop line to the actual filled average price.
+if strategy.position_size > 0
+    longStopPrice  := enableSL ? strategy.position_avg_price - (slTicksLong * tickSize) : na
+    shortStopPrice := na
+else if strategy.position_size < 0
+    shortStopPrice := enableSL ? strategy.position_avg_price + (slTicksShort * tickSize) : na
+    longStopPrice  := na
+else
+    longStopPrice  := na
+    shortStopPrice := na
+
+// Plot the active stop loss level using the client's selected color.
+plot(longStopPrice,  title = "Long Stop Loss",  color = slColor, style = plot.style_linebr, linewidth = 2)
+plot(shortStopPrice, title = "Short Stop Loss", color = slColor, style = plot.style_linebr, linewidth = 2)
+
+//────────────────────────────────────────────
+// End of Day Close
+//────────────────────────────────────────────
+if eod_close and in_trading_sess[1] and not in_trading_sess
+    strategy.close_all("EOD Close")
