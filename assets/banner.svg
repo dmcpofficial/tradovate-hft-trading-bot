@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#070A0F"/>
+      <stop offset="50%" stop-color="#0C1322"/>
+      <stop offset="100%" stop-color="#070A0F"/>
+    </linearGradient>
+    <radialGradient id="gEmerald" cx="22%" cy="28%" r="55%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gAmber" cx="82%" cy="68%" r="50%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="iconGrad" x1="0" y1="0" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="60%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="540" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#D1FAE5"/>
+      <stop offset="100%" stop-color="#FDE68A"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="320" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#gEmerald)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#gAmber)"/>
+  <rect x="1" y="1" width="1198" height="318" rx="23" stroke="#1F2937" stroke-width="2"/>
+
+  <!-- Subtle Candlestick & Equity Curve on Right -->
+  <g opacity="0.28">
+    <line x1="870" y1="90" x2="870" y2="230" stroke="#10B981" stroke-width="3"/>
+    <rect x="860" y="130" width="20" height="65" rx="4" fill="#10B981"/>
+
+    <line x1="910" y1="115" x2="910" y2="245" stroke="#EF4444" stroke-width="3"/>
+    <rect x="900" y="145" width="20" height="55" rx="4" fill="#EF4444"/>
+
+    <line x1="950" y1="80" x2="950" y2="215" stroke="#10B981" stroke-width="3"/>
+    <rect x="940" y="110" width="20" height="75" rx="4" fill="#10B981"/>
+
+    <line x1="990" y1="60" x2="990" y2="195" stroke="#10B981" stroke-width="3"/>
+    <rect x="980" y="90" width="20" height="70" rx="4" fill="#10B981"/>
+
+    <line x1="1030" y1="75" x2="1030" y2="190" stroke="#F59E0B" stroke-width="3"/>
+    <rect x="1020" y="100" width="20" height="55" rx="4" fill="#F59E0B"/>
+
+    <line x1="1070" y1="45" x2="1070" y2="165" stroke="#10B981" stroke-width="3"/>
+    <rect x="1060" y="70" width="20" height="65" rx="4" fill="#10B981"/>
+
+    <path d="M845 215 Q915 190 960 155 T1095 75" stroke="#34D399" stroke-width="4" fill="none" stroke-linecap="round"/>
+  </g>
+
+  <!-- Logo Icon -->
+  <g transform="translate(84, 108)">
+    <rect width="96" height="96" rx="24" fill="url(#iconGrad)"/>
+    <rect x="6" y="6" width="84" height="84" rx="18" fill="#070A0F" fill-opacity="0.32"/>
+    <path d="M53 18 L28 52 H47 L43 78 L68 44 H49 L53 18 Z" fill="#FFFFFF"/>
+  </g>
+
+  <!-- Title & Badge -->
+  <text x="210" y="146" fill="url(#titleGrad)" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="50" font-weight="800" letter-spacing="-1">Tradovate HFT Bot</text>
+  <rect x="678" y="109" width="128" height="34" rx="10" fill="#10B981" fill-opacity="0.14" stroke="#10B981" stroke-opacity="0.45"/>
+  <text x="742" y="131" text-anchor="middle" fill="#6EE7B7" font-family="JetBrains Mono, Consolas, monospace" font-size="14" font-weight="700">CME ES · V8.5</text>
+
+  <text x="212" y="186" fill="#9CA3AF" font-family="Inter, Segoe UI, system-ui, sans-serif" font-size="20" font-weight="500">Ultra-Low-Latency TradingView Webhook → Tradovate Futures Execution Engine</text>
+
+  <!-- Value Pills -->
+  <g transform="translate(212, 212)" font-family="JetBrains Mono, Consolas, monospace" font-size="12.5" font-weight="600">
+    <rect x="0" y="0" width="184" height="30" rx="8" fill="#111827" stroke="#1F2937"/>
+    <text x="92" y="20" text-anchor="middle" fill="#34D399">● HTTPX POOLED ASYNC</text>
+
+    <rect x="196" y="0" width="176" height="30" rx="8" fill="#111827" stroke="#1F2937"/>
+    <text x="284" y="20" text-anchor="middle" fill="#FBBF24">NATIVE 15-TICK OSO SL</text>
+
+    <rect x="384" y="0" width="176" height="30" rx="8" fill="#111827" stroke="#1F2937"/>
+    <text x="472" y="20" text-anchor="middle" fill="#67E8F9">24/7 VPS HEARTBEAT</text>
+  </g>
+</svg>
